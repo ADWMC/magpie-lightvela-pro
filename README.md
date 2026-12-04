@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="./icon.png" width="120" height="120" alt="magpie-lightvela-plus logo">
+  <img src="./icon.png" width="120" height="120" alt="magpie-lightvela-pro logo">
 </p>
 
-<h1 align="center">magpie-lightvela-plus</h1>
+<h1 align="center">magpie-lightvela-pro</h1>
 
 <p align="center">
   一个插件，接入 LightVela 国内版与国际版<br>
@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/version-0.2.3-blue" alt="version">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="license">
   <img src="https://img.shields.io/badge/magpie-plugin-orange" alt="magpie plugin">
-  <a href="https://github.com/alanbulan/magpie-lightvela-plus/stargazers"><img src="https://img.shields.io/github/stars/alanbulan/magpie-lightvela-plus" alt="stars"></a>
+  <a href="https://github.com/ADWMC/magpie-lightvela-pro/stargazers"><img src="https://img.shields.io/github/stars/ADWMC/magpie-lightvela-pro" alt="stars"></a>
 </p>
 
 <p align="center">
@@ -26,14 +26,19 @@
 
 ---
 
-**magpie-lightvela-plus** 是 [MagPie](https://github.com/yetone/magpie) / OpenCode 的第三方插件，把 **LightVela** 账号接入为一个标准模型供应商。LightVela 为每个账号提供一个 OpenAI 兼容的模型端点，其凭证（`CUSTOM_API_KEY`）存放在账号名下实例的 `~/.hermes/.env` 中。本插件在你登录后自动读取这把 key 并完成验证，省去手工翻找文件的全部步骤。
+> **仓库说明**：本仓库是 **Pro** 版（增强版，含一键浏览器登录、余额/邀请卡片、i18n 等）。旧仓库 [`alanbulan/magpie-lightvela-plus`](https://github.com/alanbulan/magpie-lightvela-plus) 作为前身保留并致谢，本仓库在其基础上继续维护。
+
+**magpie-lightvela-pro** 是 [MagPie](https://github.com/yetone/magpie) / OpenCode 的第三方插件，把 **LightVela** 账号接入为一个标准模型供应商。LightVela 为每个账号提供一个 OpenAI 兼容的模型端点，其凭证（`CUSTOM_API_KEY`）存放在账号名下实例的 `~/.hermes/.env` 中。本插件在你登录后自动读取这把 key 并完成验证，省去手工翻找文件的全部步骤。
 
 本插件将社区插件 [ikashana/magpie-lightvela](https://github.com/ikashana/magpie-lightvela)（国内版，MIT 许可）与国际版适配合并为一个插件：**国内版、国际版、多个账号，在同一个插件里切换使用。**
 
 ## 功能特性
 
 - **双版本合一**：国内版（`lightvela.com`）与国际版（`lightvela.ai`）共用一套代码，登录时按账号选择入口。
-- **五种登录方式**：手机短信验证码、粘贴会话 token、说明页引导粘贴、直接粘贴、token + API key 兜底，覆盖两版的全部登录形态。
+- **一键浏览器登录**：在本机拉起独立 Chrome/Edge/Chromium，打开登录页，用户正常登录（Google / GitHub / 短信都行），插件用 CDP 自动读走会话 token——不用手抠 cookie。
+- **容器 / 服务器友好**：国内版支持**服务端短信验证码登录**（无浏览器、无本地页面，容器里直接可用）；国际版因仅有 Google/GitHub 登录，容器里用粘贴会话 token。
+- **三种登录方式（精简）**：粘贴会话 token（自动识别国内/国际，任意环境）· 浏览器一键登录（桌面）· 国内服务端短信验证码（容器可用）。
+- **中英双语（i18n）**：登录方式、提示与错误、余额 / 打卡文案支持中英文（按 `LIGHTVELA_LANG` / `MAGPIE_LOCALE` / `LANG` 或插件 `options.lang` 选择，默认中文）。
 - **自动读取并验证 key**：登录后自动从你的实例读取 `CUSTOM_API_KEY`，并当场请求一次模型列表验证可用，失败立即报错，不留隐患。
 - **用量卡片**：套餐名称、积分余额 / 总量、到期日在供应商页面直接可见。
 - **每日自动打卡**：MagPie 每日自动执行一次打卡，保持账号活跃；满足条件时自动领取活跃续期奖励。
@@ -48,7 +53,7 @@
 | 控制台 API | `https://api.lightvela.com` | `https://api.lightvela.ai` |
 | 模型端点 | `https://token.lightvela.com/v1` | `https://token.lightvela.ai/v1` |
 | 账号形态 | 手机号注册 | Google 登录 |
-| 推荐登录方式 | 手机短信验证码 | 说明页粘贴会话 token |
+| 推荐登录方式 | 浏览器一键登录 / 手机短信验证码 | 浏览器一键登录 / 粘贴会话 token |
 
 两个版本的认证方式一致：`Authorization: Bearer <CUSTOM_API_KEY>`；模型列表以账号 `/v1/models` 的实时返回为准。
 
@@ -58,14 +63,14 @@
 
 **方式一：在 MagPie「发现」中安装**
 
-打开 MagPie → 插件 → 发现 → 非官方插件 · GitHub，搜索 `magpie-lightvela-plus` 并安装（本仓库带有 `magpie-plugin` 主题标签）。
+打开 MagPie → 插件 → 发现 → 非官方插件 · GitHub，搜索 `magpie-lightvela-pro` 并安装（本仓库带有 `magpie-plugin` 主题标签）。
 
 **方式二：按标识安装**
 
 在 MagPie 插件页的「添加插件」中填入：
 
 ```
-github:alanbulan/magpie-lightvela-plus
+github:ADWMC/magpie-lightvela-pro
 ```
 
 **方式三：本地目录安装**
@@ -74,30 +79,36 @@ github:alanbulan/magpie-lightvela-plus
 
 ### 使用
 
-安装完成后，在 MagPie 的供应商列表中找到 **LightVela（国内+国际）**（provider id：`lightvela-plus`），点击登录，按下文选择对应版本的登录方式。登录成功后，该账号的模型即出现在模型列表中，用量卡片同步显示套餐与积分。
+安装完成后，在 MagPie 的供应商列表中找到 **LightVela（国内+国际）**（provider id：`lightvela-pro`），点击登录，按下文选择对应版本的登录方式。登录成功后，该账号的模型即出现在模型列表中，用量卡片同步显示套餐与积分。
 
 ## 登录方式
 
-### 国内版
+### 三种登录方式（已精简）
 
 | 方式 | 说明 |
 |---|---|
-| 手机验证码（推荐） | 插件在本机起一个仅监听 `127.0.0.1` 的登录页，输入手机号并填写短信验证码，登录成功后插件自动读取 key |
-| 粘贴会话 token | 将浏览器中 `api.lightvela.com` 的 `lc_session` 值粘贴进来 |
+| **粘贴会话 token（推荐）** | 一张口，**自动识别国内/国际**；任意环境（含容器）可用。取 token 见下方一行命令 |
+| 浏览器登录（桌面） | 先在弹窗选版本，再拉起独立 Chrome/Edge/Chromium，登录后自动读 key——无需复制 cookie |
+| 手机验证码（国内版） | **服务端**发短信码、MagPie 里填验证码，无需浏览器，容器可用 |
 
-### 国际版
+> 原来那几种（国内网页验证码页、国际说明页、token+API key 兜底）已合并精简掉。
 
-国际版仅支持 Google 登录、无短信通道，因此都先在网页完成登录，再粘贴会话 token（`lc_session`）：
+### 容器 / 服务器部署
 
-| 方式 | 说明 |
-|---|---|
-| 说明页粘贴（推荐） | 插件在本机起一个仅监听 `127.0.0.1` 的说明页，按图文步骤在 `lightvela.ai` 登录后复制 `lc_session` 粘贴进来，插件自动读取 key |
-| 直接粘贴 | 在 MagPie 的输入框中直接粘贴 `lc_session` |
-| token + API key（兜底） | 当平台的实例执行通道不可用时（见「已知限制」），将 `lc_session` 与实例 `.env` 中的 `CUSTOM_API_KEY` 一起粘贴，跳过自动读取步骤 |
+| 版本 | 推荐方式 | 为什么 |
+|---|---|---|
+| 国内版 | **手机验证码（服务端）** | 全程服务端调 `/auth/sms/send` + `/auth/sms/verify`，无浏览器也能量 |
+| 国际版 | **粘贴会话 token** | 只有 Google/GitHub 登录，必须有浏览器才能拿到会话；容器里用粘贴 |
 
-获取 `lc_session` 的路径：登录 `lightvela.ai` → 打开浏览器开发者工具（F12）→ 应用（Application）→ Cookie → `https://api.lightvela.ai` → 复制 `lc_session` 的值。
+国际版取 token 的极简方式：在**你自己电脑**上登录 `lightvela.ai`（或 `.com`），按 F12 → Console，粘这行回车，token 进剪贴板：
 
-> **安全提示**：`lc_session` 是完整的登录凭证，等同于账号密码。不要把它发给任何人、不要截图外传；它只应粘贴到本插件的登录框中。
+```js
+copy(localStorage.getItem('lightclaw-auth-token-v1'))
+```
+
+> **为什么国际版不能纯 OAuth 全自动登录容器？** LightVela 的登录是浏览器内的 Google / GitHub + 会话 Cookie；它对外只提供一个 **OIDC 提供方**（`/oauth2/authorize`、`/oauth2/token`、PKCE S256），但该提供方要求 (1) 已存在登录会话、(2) 预注册且被允许的 `client_id`；且**没有动态注册、没有 device-code**，社交登录回调也只能回到 `lightvela.ai`/`.com` 自身域（不接受 loopback）。所以除非 LightVela 给一个已登记的 `client_id`（届时可做 loopback + `ssh -L` 的授权码流程），否则 headless 容器里没有任何自助 OAuth 路径。
+
+> **安全提示**：会话 token 是完整的登录凭证，等同于账号密码。不要把它发给任何人、不要截图外传；它只应粘贴到本插件的登录框中。
 
 ## 登录之后
 
@@ -153,7 +164,7 @@ github:alanbulan/magpie-lightvela-plus
 ## 项目结构
 
 ```
-magpie-lightvela-plus/
+magpie-lightvela-pro/
 ├── index.mjs        # 插件主体：双版本登录、读 key、用量与打卡
 ├── opencode.mjs     # OpenCode 入口（转发 index.mjs）
 ├── opencode2.mjs    # OpenCode 2 通用适配层
@@ -165,7 +176,7 @@ magpie-lightvela-plus/
 
 ## 卸载
 
-在 MagPie 插件页移除本插件，或执行 `magpie plugin rm lightvela-plus`。卸载只移除插件自身，不影响 MagPie 的其他供应商与配置。
+在 MagPie 插件页移除本插件，或执行 `magpie plugin rm lightvela-pro`。卸载只移除插件自身，不影响 MagPie 的其他供应商与配置。
 
 ## 致谢
 
@@ -179,14 +190,14 @@ magpie-lightvela-plus/
 
 # English
 
-**magpie-lightvela-plus** is a third-party plugin for [MagPie](https://github.com/yetone/magpie) / OpenCode that signs in to a **LightVela** account — China edition (`lightvela.com`, phone + SMS code) or international edition (`lightvela.ai`, Google sign-in + pasted `lc_session` token) — and exposes its OpenAI-compatible endpoint as a regular provider.
+**magpie-lightvela-pro** is a third-party plugin for [MagPie](https://github.com/yetone/magpie) / OpenCode that signs in to a **LightVela** account — China edition (`lightvela.com`, phone + SMS code) or international edition (`lightvela.ai`, Google sign-in + pasted `lc_session` token) — and exposes its OpenAI-compatible endpoint as a regular provider.
 
 After sign-in, the plugin reads the account's `CUSTOM_API_KEY` from its instance (`~/.hermes/.env`) with a read-only command, verifies it against `/v1/models`, and hands it to MagPie. Plan name, credits and expiry show on the usage card, and a daily check-in keeps the account active and auto-claims the activity renewal reward when eligible. Multiple accounts across both editions can be signed in at the same time.
 
 Install from MagPie → Plugins → Discover → Community (GitHub), or by spec:
 
 ```
-github:alanbulan/magpie-lightvela-plus
+github:ADWMC/magpie-lightvela-pro
 ```
 
 Notes: signing out on the LightVela website revokes the session token everywhere (usage card and check-in pause; model calls are unaffected). The plugin reads the API key primarily through the console's Cloud Storage file channel (tat/session + WebSocket), with debug/exec as fallback, so an exec outage (HTTP 502) no longer blocks sign-in; only if both channels are down should you use the fallback sign-in (token + API key). Merged from the community plugin [ikashana/magpie-lightvela](https://github.com/ikashana/magpie-lightvela) (MIT) with an international-edition adaptation. Not affiliated with LightVela.

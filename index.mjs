@@ -15,12 +15,17 @@
 // 接口域名不同。本插件合并自社区插件 magpie-lightvela（ikashana，MIT）
 // 的国内版实现与它的国际版适配，许可证见 LICENSE。
 //
-// 插卡式：`magpie plugin rm lightvela-plus` 或删掉本目录即彻底消失，
+// 插卡式：`magpie plugin rm lightvela-pro` 或删掉本目录即彻底消失，
 // magpie 的其它 provider 与配置一概不动。
 
 import { createServer } from "node:http"
+import { createServer as createNetServer } from "node:net"
+import { spawn } from "node:child_process"
+import { chmodSync, existsSync, mkdirSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
-const PROVIDER = "lightvela-plus"
+const PROVIDER = "lightvela-pro"
 
 // 两个版本的端点。账号登录时选定版本，之后所有调用都按账号存下的版本走。
 const EDITIONS = {
@@ -43,6 +48,12 @@ const ICON = `${EDITIONS.intl.site}/lightvela-icon.png`
 const SIGN_IN_TIMEOUT = 5 * 60_000
 const USAGE_TTL = 5 * 60_000
 
+// 浏览器登录：网页端把会话 token 存在 localStorage 的这个键里（与它自己调
+// api.lightvela.* 时用的 Bearer 是同一张票）。浏览器登录就轮询它；读不到再兜
+// 底读 lc_session cookie。
+const TOKEN_STORAGE_KEY = "lightclaw-auth-token-v1"
+const BROWSER_SITE = { cn: "https://lightvela.com/", intl: "https://lightvela.ai/" }
+
 function edOf(meta) {
   return EDITIONS[meta?.edition] ?? EDITIONS.intl
 }
@@ -61,7 +72,123 @@ const NAMES = {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const trim = (v) => (typeof v === "string" ? v.trim() : "")
+// 容错：用户可能把 `lc_session=xxx`、引号、或整段 cookie 头粘进来。
+const cleanToken = (v) => {
+  let s = trim(v)
+  if (!s) return ""
+  const m = /(?:^|[;\s])lc_session\s*=\s*([^;\s]+)/i.exec(s)
+  if (m) s = m[1]
+  else s = s.replace(/^lc_session\s*=\s*/i, "")
+  return s.replace(/^["']|["']$/g, "").trim()
+}
 const nameOf = (id) => NAMES[id] || id
+
+// ---------------------------------------------------------------- i18n
+// 中/英双语。语言来源：插件 options.lang → 环境变量 LIGHTVELA_LANG / MAGPIE_LOCALE / LANG，默认 zh。
+const I18N = {
+  zh: {
+    "login.paste.label": "粘贴会话 token（推荐，自动识别国内/国际）",
+    "login.paste.prompt":
+      "会话 token。已登录网页里按 F12→Console 粘 `copy(localStorage.getItem('lightclaw-auth-token-v1'))` 回车；或从 Application→Cookies→api.lightvela.ai / .com 复制 lc_session",
+    "login.paste.checking": "正在校验会话 token（国内 / 国际自动识别）…",
+    "login.paste.empty": "请填入会话 token（lc_session）",
+    "login.paste.invalid":
+      "会话 token 无效或已过期（国内/国际都验不过）。只粘 token 本身，别带 lc_session= 或引号；重新登录网页取最新值再试",
+    "login.browser.label": "浏览器登录（桌面，一键）",
+    "login.browser.edition": "账号所在版本",
+    "login.browser.intl": "国际版 lightvela.ai",
+    "login.browser.cn": "国内版 lightvela.com",
+    "login.sms.label": "手机验证码（国内版，容器/服务器可用）",
+    "login.sms.phone": "手机号（中国大陆 11 位）",
+    "login.sms.phoneInvalid": "请填写 11 位中国大陆手机号",
+    "login.sms.badPhone": "手机号格式不对",
+    "login.sms.sendFail": "验证码发送失败：{e}",
+    "login.sms.sent": "验证码已发送到 {phone}，请输入收到的短信验证码。",
+    "login.sms.needCode": "请输入短信验证码",
+    "login.noToken": "登录成功，但没拿到会话 token",
+    "browser.headless":
+      "当前是没有图形界面的环境（服务器 / Docker / 纯 headless），浏览器登录用不了。请改用「粘贴会话 token」登录；或在有桌面/配好 DISPLAY 的机器上运行。",
+    "browser.notFound":
+      "没找到 Chrome / Edge / Chromium。请先装其中之一，或用环境变量 LIGHTVELA_BROWSER 指定路径；服务器上建议直接用「粘贴会话 token」登录。",
+    "browser.spawnFail": "启动浏览器失败：{e}",
+    "browser.instructions":
+      "已弹出一个浏览器窗口（独立 profile，不影响你日常浏览器）。在窗口里登录 LightVela（{site}），登录成功后会自动完成，无需复制任何 cookie。",
+    "browser.timeout": "浏览器登录没等到结果（超时或窗口被关）。再点一次重新开始，或改用粘贴 token。",
+    "detect.network": "连不上 LightVela（可能是网络 / 代理）：{e}",
+    "resolve.empty": "请填入 LightVela {label}的会话 token（lc_session）",
+    "resolve.keyFail": "读到 key 了，但它现在调不通：{e}",
+    "checkin.expired": "会话已过期，重新登录一次才能打卡",
+    "checkin.claimed": "已领取续期奖励",
+    "checkin.pinged": "已发打卡消息",
+    "checkin.active": "今日活跃 ✓",
+    "checkin.pending": "今日活跃（待平台确认）",
+    "checkin.progress": "进度 {a}/{b}",
+    "checkin.renewal": "续期：{r}",
+    "usage.creditsPlan": "积分",
+    "usage.creditsExtra": "额外积分",
+    "usage.creditsTotal": "积分合计",
+    "usage.invite": "邀请",
+    "usage.inviteLine": "已邀请 {n} 人 · 到账 {c} 积分",
+    "usage.invitePending": " · 待领 {p}",
+    "usage.expired": "会话已过期（key 仍可用），重新登录可恢复积分显示",
+  },
+  en: {
+    "login.paste.label": "Paste session token (recommended, auto-detects CN/Intl)",
+    "login.paste.prompt":
+      "Session token. In the signed-in web page press F12 → Console and paste `copy(localStorage.getItem('lightclaw-auth-token-v1'))`; or copy lc_session from Application → Cookies → api.lightvela.ai / .com",
+    "login.paste.checking": "Verifying the session token (detecting CN / Intl)…",
+    "login.paste.empty": "Enter the session token (lc_session)",
+    "login.paste.invalid":
+      "Session token is invalid or expired (neither CN nor Intl accepts it). Paste only the token itself, without lc_session= or quotes; sign in on the web page again for a fresh one",
+    "login.browser.label": "Browser sign-in (desktop, one click)",
+    "login.browser.edition": "Account edition",
+    "login.browser.intl": "International lightvela.ai",
+    "login.browser.cn": "China lightvela.com",
+    "login.sms.label": "SMS code (China edition, works in containers/servers)",
+    "login.sms.phone": "Phone (11-digit mainland China)",
+    "login.sms.phoneInvalid": "Enter an 11-digit mainland China phone number",
+    "login.sms.badPhone": "Invalid phone number",
+    "login.sms.sendFail": "Failed to send the code: {e}",
+    "login.sms.sent": "Code sent to {phone}. Enter the SMS code you received.",
+    "login.sms.needCode": "Enter the SMS code",
+    "login.noToken": "Signed in, but no session token was returned",
+    "browser.headless":
+      "No graphical session here (server / Docker / headless): browser sign-in is unavailable. Use “Paste session token” instead, or run where a desktop/DISPLAY exists.",
+    "browser.notFound":
+      "Chrome / Edge / Chromium not found. Install one or set LIGHTVELA_BROWSER; on a server, use “Paste session token”.",
+    "browser.spawnFail": "Failed to launch the browser: {e}",
+    "browser.instructions":
+      "A browser window opened (isolated profile; your daily browser is untouched). Sign in to LightVela ({site}) there; it finishes automatically, no cookie copying.",
+    "browser.timeout": "Browser sign-in got no result (timed out or the window was closed). Try again, or use paste token.",
+    "detect.network": "Cannot reach LightVela (network / proxy?): {e}",
+    "resolve.empty": "Enter the LightVela {label} session token (lc_session)",
+    "resolve.keyFail": "Read the key, but it does not work right now: {e}",
+    "checkin.expired": "Session expired; sign in again to check in",
+    "checkin.claimed": "Renewal reward claimed",
+    "checkin.pinged": "Check-in ping sent",
+    "checkin.active": "Active today ✓",
+    "checkin.pending": "Active today (pending confirmation)",
+    "checkin.progress": "Progress {a}/{b}",
+    "checkin.renewal": "Renewal: {r}",
+    "usage.creditsPlan": "Credits",
+    "usage.creditsExtra": "Extra credits",
+    "usage.creditsTotal": "Total credits",
+    "usage.invite": "Invites",
+    "usage.inviteLine": "{n} invited · {c} credits earned",
+    "usage.invitePending": " · {p} pending",
+    "usage.expired": "Session expired (key still works); sign in again to restore the balance card",
+  },
+}
+let LOCALE = "zh"
+function setLocale(lang) {
+  const s = String(lang || "").toLowerCase()
+  if (s.startsWith("en")) LOCALE = "en"
+  else if (s.startsWith("zh")) LOCALE = "zh"
+}
+function t(key, vars) {
+  const m = (I18N[LOCALE] && I18N[LOCALE][key]) ?? I18N.zh[key] ?? key
+  return String(m).replace(/\{(\w+)\}/g, (_, k) => (vars && vars[k] != null ? vars[k] : ""))
+}
 
 // ---------------------------------------------------------------- LightVela API
 
@@ -399,7 +526,7 @@ async function readEnvViaFileChannel(ed, token, inst) {
                 Data: {
                   SessionId: b.sessionId,
                   ChannelId: channelId,
-                  UserName: "",
+                  UserName: b.username || "agentuser",
                   Cols: b.cols ?? 120,
                   Rows: b.rows ?? 32,
                   NoShell: true,
@@ -475,11 +602,17 @@ async function readKey(ed, token, log) {
   // 首选云存储文件通道；通道本身报错才回退 debug/exec。文件读到了但里面没有
   // key 是确定性结论，不回退、直接报清楚。
   let fileText = null
-  try {
-    fileText = await readEnvViaFileChannel(ed, token, inst)
-  } catch (e) {
-    log?.(`LightVela (${ed.label}): file channel unavailable (${e.message}); falling back to debug/exec`)
+  // 文件通道偶发抖动（实例偶发拒绝/超时）——多试几次，别一次抖动就掉到
+  // 已经废弃的 debug/exec 上去。
+  for (let attempt = 1; attempt <= 3 && fileText === null; attempt++) {
+    try {
+      fileText = await readEnvViaFileChannel(ed, token, inst)
+    } catch (e) {
+      log?.(`LightVela (${ed.label}): file channel attempt ${attempt} failed (${e.message})`)
+      if (attempt < 3) await sleep(800)
+    }
   }
+  if (fileText === null) log?.(`LightVela (${ed.label}): file channel unavailable; falling back to debug/exec`)
   if (fileText !== null) {
     const env = parseEnvText(fileText)
     if (!env.key) {
@@ -496,6 +629,7 @@ async function readKey(ed, token, log) {
     method: "POST",
     token,
     body: { command: READ_ENV },
+    signal: AbortSignal.timeout(15_000),
   })
   const text = String(out?.data?.output ?? out?.output ?? "")
   if (text.includes("NO_ENV")) {
@@ -543,49 +677,94 @@ async function listModels(key, baseURL) {
   return usable.map((m) => m.id)
 }
 
-// 账号的套餐与积分：magpie 的用量卡片就用这里的数据。
+// 账号的套餐与积分：magpie 的用量卡片就用这里的数据（读 LightVela 服务端
+// /v1/passes，不碰本地账本）。卡片遵循社区好插件的契约：windows[] 每项
+// {name, used(0-100), amount, limit, unit, display, resetsAt/span, aside}，
+// 顶层 plan / until / renew。
+const fmtNum = (n) => {
+  const v = Number(n)
+  return Number.isFinite(v) ? v.toLocaleString("en-US") : String(n ?? 0)
+}
+
 async function readUsage(ed, token) {
   const payload = await call(ed, "/v1/passes", { token })
   const passes = payload?.data?.passes ?? payload?.passes ?? []
   const p = Array.isArray(passes) ? passes.find((x) => x && x.status === "active") ?? passes[0] : null
   if (!p) return null
 
-  const total = Number(p.credit_total) || 0
-  const left = Number(p.credit_available) || 0
-  const used = Math.max(0, total - left)
-  const windows = []
-  if (total > 0) {
-    const reset = Number(p.credit_next_reset_time) || 0
-    windows.push({
-      name: "积分",
-      used: (100 * used) / total,
-      amount: used,
-      limit: total,
-      display: `${left}/${total}`,
-      unit: "credits",
-      span: 30 * 24 * 3600,
-      ...(reset > 0 ? { resetsAt: new Date(reset * 1000).toISOString() } : {}),
-    })
-  }
-  // 赠送的体验积分（如果有）单独一栏，不占套餐额度。
+  const planTotal = Number(p.credit_total) || 0
+  const planLeft = Number(p.credit_available) || 0
   const freeTotal = Number(p.free_credit_total) || 0
-  if (freeTotal > 0) {
-    const freeLeft = Number(p.free_credit_available) || 0
+  const freeLeft = Number(p.free_credit_available) || 0
+  const resetMs = (Number(p.credit_next_reset_time) || 0) * 1000
+  const reset = resetMs > 0 ? { resetsAt: new Date(resetMs).toISOString(), span: 30 * 24 * 3600 } : {}
+
+  // 一条进度条：magpie 会渲染成「剩余 / 总量 积分 · 剩余 X% · N 天后重置」。
+  // amount=已用、limit=总量、unit=积分；组件条目 aside，合计条目为主条。
+  const win = (name, used, total, opts = {}) => ({
+    name,
+    used: total > 0 ? (100 * Math.min(used, total)) / total : 0,
+    amount: used,
+    limit: total,
+    unit: "积分",
+    display: `${fmtNum(Math.max(0, total - used))} / ${fmtNum(total)}`,
+    ...(opts.aside ? { aside: true } : {}),
+    ...(opts.reset ? reset : {}),
+  })
+
+  const windows = []
+  const planUsed = Math.max(0, planTotal - planLeft)
+  const freeUsed = Math.max(0, freeTotal - freeLeft)
+  if (planTotal > 0 && freeTotal > 0) {
+    // 跟 WorkBuddy 一样：套餐积分 + 额外积分（并排小条）+ 积分合计（主条）。
+    windows.push(win(t("usage.creditsPlan"), planUsed, planTotal, { aside: true, reset: true }))
+    windows.push(win(t("usage.creditsExtra"), freeUsed, freeTotal, { aside: true }))
+    windows.push(win(t("usage.creditsTotal"), planUsed + freeUsed, planTotal + freeTotal, { reset: true }))
+  } else if (planTotal > 0 || freeTotal > 0) {
+    windows.push(win(t("usage.creditsPlan"), planUsed + freeUsed, planTotal + freeTotal, { reset: resetMs > 0 }))
+  }
+
+  // 邀请奖励（只读）：已邀请人数 / 到账积分 / 待领取。
+  const ref = await readReferral(ed, token)
+  if (ref && (ref.successful > 0 || ref.granted > 0 || ref.pending > 0)) {
     windows.push({
-      name: "体验积分",
-      used: (100 * (freeTotal - freeLeft)) / freeTotal,
-      amount: freeTotal - freeLeft,
-      limit: freeTotal,
-      display: `${freeLeft}/${freeTotal}`,
-      unit: "credits",
+      name: t("usage.invite"),
+      display:
+        t("usage.inviteLine", { n: ref.successful, c: fmtNum(ref.granted) }) +
+        (ref.pending > 0 ? t("usage.invitePending", { p: fmtNum(ref.pending) }) : ""),
       aside: true,
     })
   }
+
   return {
     plan: p.bundle_name || "LightVela",
     windows,
     ...(p.expired_time ? { until: p.expired_time } : {}),
+    renew: p.auto_renew_flag === "auto_renew" ? "auto" : "off",
   }
+}
+
+// 邀请/推荐统计（只读）。失败就当没有，不影响余额卡片。
+async function readReferral(ed, token) {
+  try {
+    const got = await call(ed, "/v1/referrals/me/stats", { token })
+    const d = got?.data ?? got ?? {}
+    return {
+      successful: Number(d.successful_referrals) || 0,
+      granted: Number(d.granted_credits) || 0,
+      pending: Number(d.pending_rewards) || 0,
+      rewards: Number(d.granted_rewards) || 0,
+    }
+  } catch {
+    return null
+  }
+}
+
+// 平台按 Asia/Shanghai 划分“当天”。给 magpie 一个下次可再打卡的时机（次日 0 点）。
+function nextShanghaiMidnight() {
+  const sh = new Date(Date.now() + 8 * 3600_000)
+  const next = Date.UTC(sh.getUTCFullYear(), sh.getUTCMonth(), sh.getUTCDate() + 1)
+  return new Date(next - 8 * 3600_000).toISOString()
 }
 
 // 当月的活跃日历：今天有没有算上、还差几天。
@@ -833,6 +1012,275 @@ $("go").onclick = async () => {
 </body></html>`
 }
 
+// ---------------------------------------------------------- 浏览器登录（CDP）
+// 在跑本插件这台机器上起一个独立的 Chrome/Edge/Chromium（独立 profile，不碰日常
+// 浏览器），打开 LightVela 登录页；用户在窗口里正常登录（Google / GitHub / 手机
+// 验证码都行），插件通过 Chrome DevTools 协议轮询 localStorage 里的会话 token，
+// 拿到后自动读实例 key、验模型——全程不用复制任何 cookie。
+//
+// 服务器 / 纯 headless 环境没有可交互的浏览器，这条走不通，会直接说明原因并让
+// 你改用「粘贴会话 token」。环境变量：LIGHTVELA_BROWSER（浏览器路径）、
+// LIGHTVELA_PROFILE（profile 根目录）。
+
+function browserProfileRoot() {
+  if (process.env.LIGHTVELA_PROFILE) return process.env.LIGHTVELA_PROFILE
+  const base =
+    process.env.XDG_CONFIG_HOME ||
+    (process.platform === "win32" && process.env.APPDATA) ||
+    join(process.env.HOME || tmpdir(), ".config")
+  return join(base, "magpie", "lightvela-browser")
+}
+
+function findBrowser() {
+  if (process.env.LIGHTVELA_BROWSER && existsSync(process.env.LIGHTVELA_BROWSER)) return process.env.LIGHTVELA_BROWSER
+  const home = process.env.HOME || ""
+  const candidates =
+    process.platform === "darwin"
+      ? [
+          "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+          "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+          "/Applications/Chromium.app/Contents/MacOS/Chromium",
+          "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+          join(home, "Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+        ]
+      : process.platform === "win32"
+        ? [
+            join(process.env.PROGRAMFILES || "", "Google/Chrome/Application/chrome.exe"),
+            join(process.env["PROGRAMFILES(X86)"] || "", "Google/Chrome/Application/chrome.exe"),
+            join(process.env.LOCALAPPDATA || "", "Google/Chrome/Application/chrome.exe"),
+            join(process.env.PROGRAMFILES || "", "Microsoft/Edge/Application/msedge.exe"),
+          ]
+        : [
+            "/usr/bin/google-chrome",
+            "/usr/bin/google-chrome-stable",
+            "/usr/bin/chromium",
+            "/usr/bin/chromium-browser",
+            "/snap/bin/chromium",
+            "/usr/bin/microsoft-edge",
+          ]
+  return candidates.find((p) => p && existsSync(p)) || ""
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = createNetServer()
+    srv.on("error", reject)
+    srv.listen(0, "127.0.0.1", () => {
+      const port = srv.address().port
+      srv.close(() => resolve(port))
+    })
+  })
+}
+
+// 一条 CDP websocket 连接，能发命令、收结果。
+function cdpClient(wsUrl, WebSocketImpl = globalThis.WebSocket) {
+  return new Promise((resolve, reject) => {
+    let ws
+    try {
+      ws = new WebSocketImpl(wsUrl)
+    } catch (e) {
+      reject(e)
+      return
+    }
+    let seq = 0
+    const pending = new Map()
+    const guard = setTimeout(() => {
+      try {
+        ws.close()
+      } catch {}
+      reject(new Error("浏览器调试连接超时"))
+    }, 6000)
+    ws.onopen = () => {
+      clearTimeout(guard)
+      resolve({
+        send(method, params = {}, ms = 6000) {
+          return new Promise((res, rej) => {
+            const id = ++seq
+            pending.set(id, { res, rej })
+            try {
+              ws.send(JSON.stringify({ id, method, params }))
+            } catch (e) {
+              pending.delete(id)
+              rej(e)
+              return
+            }
+            setTimeout(() => {
+              if (pending.has(id)) {
+                pending.delete(id)
+                rej(new Error(`浏览器调试调用超时：${method}`))
+              }
+            }, ms)
+          })
+        },
+        close() {
+          try {
+            ws.close()
+          } catch {}
+        },
+      })
+    }
+    ws.onerror = () => {
+      clearTimeout(guard)
+      reject(new Error("浏览器调试连接失败"))
+    }
+    ws.onmessage = (ev) => {
+      let m
+      try {
+        m = JSON.parse(String(ev.data))
+      } catch {
+        return
+      }
+      if (m.id && pending.has(m.id)) {
+        const { res, rej } = pending.get(m.id)
+        pending.delete(m.id)
+        if (m.error) rej(new Error(m.error.message || "浏览器调试错误"))
+        else res(m.result)
+      }
+    }
+  })
+}
+
+async function cdpPageTarget(port, originPrefix) {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1500) })
+    if (!res.ok) return null
+    const list = await res.json()
+    return (
+      list.find(
+        (t) =>
+          t?.type === "page" &&
+          typeof t.url === "string" &&
+          t.url.startsWith(originPrefix) &&
+          t.webSocketDebuggerUrl,
+      ) ?? null
+    )
+  } catch {
+    return null
+  }
+}
+
+// 轮询：先 localStorage 的 token，再兜底 lc_session cookie。
+async function harvestBrowserToken(port, originPrefix, { deadline, isActive }) {
+  let client = null
+  while (Date.now() < deadline && isActive()) {
+    if (!client) {
+      const target = await cdpPageTarget(port, originPrefix)
+      if (target?.webSocketDebuggerUrl) client = await cdpClient(target.webSocketDebuggerUrl).catch(() => null)
+    }
+    if (client) {
+      try {
+        const r = await client.send("Runtime.evaluate", {
+          expression: `localStorage.getItem(${JSON.stringify(TOKEN_STORAGE_KEY)})`,
+          returnByValue: true,
+        })
+        const v = r?.result?.value
+        if (typeof v === "string" && v.trim()) {
+          client.close()
+          return v.trim()
+        }
+        const ck = await client.send("Storage.getCookies", {})
+        const hit = (ck?.cookies ?? []).find(
+          (c) => c.name === "lc_session" && /(^|\.)lightvela\.(ai|com)$/.test(c.domain || ""),
+        )
+        if (hit?.value) {
+          client.close()
+          return hit.value
+        }
+      } catch {
+        try {
+          client.close()
+        } catch {}
+        client = null
+      }
+    }
+    await sleep(1000)
+  }
+  if (client) client.close()
+  return ""
+}
+
+async function browserSignIn(ed, log) {
+  const allowHeadless = process.env.LIGHTVELA_BROWSER_ALLOW_HEADLESS === "1"
+  if (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY && !allowHeadless) {
+    throw new Error(t("browser.headless"))
+  }
+  const browser = findBrowser()
+  if (!browser) {
+    throw new Error(t("browser.notFound"))
+  }
+  const site = BROWSER_SITE[ed.id] ?? BROWSER_SITE.intl
+  const originPrefix = new URL(site).origin + "/"
+  const profile = join(browserProfileRoot(), ed.id)
+  try {
+    mkdirSync(profile, { recursive: true, mode: 0o700 })
+    chmodSync(profile, 0o700)
+  } catch {}
+  const port = await freePort()
+  const args = [
+    `--user-data-dir=${profile}`,
+    `--remote-debugging-port=${port}`,
+    "--remote-debugging-address=127.0.0.1",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-sync",
+    "--disable-background-mode",
+    ...(allowHeadless ? ["--headless=new", "--disable-gpu"] : []),
+    ...(typeof process.getuid === "function" && process.getuid() === 0 ? ["--no-sandbox"] : []),
+    site,
+  ]
+  let child
+  try {
+    child = spawn(browser, args, { stdio: "ignore" })
+  } catch (e) {
+    throw new Error(t("browser.spawnFail", { e: e.message }))
+  }
+  let spawnError = ""
+  let exited = false
+  child.once("error", (e) => {
+    spawnError = String(e?.message ?? e)
+    exited = true
+  })
+  child.once("exit", () => {
+    exited = true
+  })
+  let closed = false
+  const close = () => {
+    if (closed) return
+    closed = true
+    try {
+      child.kill("SIGTERM")
+    } catch {}
+    setTimeout(() => {
+      try {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL")
+      } catch {}
+    }, 1500).unref?.()
+  }
+  const deadline = Date.now() + SIGN_IN_TIMEOUT
+  const safety = setTimeout(close, SIGN_IN_TIMEOUT + 5000)
+  safety.unref?.()
+  log?.(`LightVela (${ed.label}): opened browser ${browser}`)
+  return {
+    url: "",
+    instructions: t("browser.instructions", { site: ed.site.replace("https://", "") }),
+    method: "auto",
+    opened: true,
+    async callback() {
+      try {
+        const token = await harvestBrowserToken(port, originPrefix, { deadline, isActive: () => !closed && !exited })
+        if (spawnError) return { type: "failed", error: t("browser.spawnFail", { e: spawnError }) }
+        if (!token) return { type: "failed", error: t("browser.timeout") }
+        return authResult(ed, await resolveToken(ed, token, log))
+      } catch (e) {
+        return { type: "failed", error: e.message }
+      } finally {
+        clearTimeout(safety)
+        close()
+      }
+    },
+  }
+}
+
 // ---------------------------------------------------------------- sign-in server
 
 // 起一个只监听 127.0.0.1 的小服务：登录页在这儿，平台接口由它代转，
@@ -949,16 +1397,33 @@ function signInServer(ed, log) {
 // 粘 token 登录的共用逻辑（两个版本同一套）：验 token → 读实例 key →
 // 用真 key 试一次模型列表。key 现在就不能用的话当场说清楚，
 // 不要等 magpie 配好了才发现。
+// 凭一张会话 token 判断属于国内版还是国际版（哪个 /auth/session 通过就算哪个）。
+async function detectEdition(token) {
+  const errs = []
+  for (const ed of [EDITIONS.intl, EDITIONS.cn]) {
+    try {
+      const p = await call(ed, "/auth/session", { token })
+      if (p) return ed
+    } catch (e) {
+      errs.push(e)
+    }
+  }
+  // 两次都失败：若有网络/代理错误（无 status），直接报出来，不误导成“token 无效”。
+  const net = errs.find((e) => !e || typeof e.status !== "number")
+  if (net) throw new Error(t("detect.network", { e: net.message || net }))
+  return null
+}
+
 async function resolveToken(ed, token, log) {
-  const clean = trim(token)
-  if (!clean) throw new Error(`请填入 LightVela ${ed.label}的会话 token（lc_session）`)
+  const clean = cleanToken(token)
+  if (!clean) throw new Error(t("resolve.empty", { label: ed.label }))
   const got = await readKey(ed, clean, log)
   let ids
   try {
     ids = await listModels(got.key, got.baseURL)
   } catch (e) {
     log?.(`LightVela (${ed.label}): key check failed — ${e.message}`)
-    throw new Error(`读到 key 了，但它现在调不通：${e.message}`)
+    throw new Error(t("resolve.keyFail", { e: e.message }))
   }
   let user = null
   try {
@@ -996,8 +1461,8 @@ async function fromToken(ed, token, log) {
 // exec 通道不可用时的登录路径：key 由用户直接给出，跳过读实例那一步；
 // 其余校验照旧（key 必须真能拉到模型列表），token 仍用于额度和打卡。
 async function resolveTokenWithKey(ed, token, key, log) {
-  const clean = trim(token)
-  if (!clean) throw new Error(`请填入 LightVela ${ed.label}的会话 token（lc_session）`)
+  const clean = cleanToken(token)
+  if (!clean) throw new Error(t("resolve.empty", { label: ed.label }))
   const apiKey = trim(key)
   if (!apiKey) throw new Error("请填入 API key（实例 .hermes/.env 里的 CUSTOM_API_KEY）")
   let ids
@@ -1005,7 +1470,7 @@ async function resolveTokenWithKey(ed, token, key, log) {
     ids = await listModels(apiKey, ed.tokenBase)
   } catch (e) {
     log?.(`LightVela (${ed.label}): pasted key check failed — ${e.message}`)
-    throw new Error(`这把 key 现在调不通：${e.message}`)
+    throw new Error(t("resolve.keyFail", { e: e.message }))
   }
   if (!ids.length) throw new Error("这把 key 拉不到可用模型，确认一下是不是粘错了")
   let inst = null
@@ -1076,6 +1541,7 @@ function promptFlow(instructions, run) {
 }
 
 export async function LightVelaAuthPlugin({ client, magpie } = {}, options = {}) {
+  setLocale(options?.lang ?? process.env.LIGHTVELA_LANG ?? process.env.MAGPIE_LOCALE ?? process.env.LANG)
   const log = (message) => {
     try {
       client?.app?.log?.({ body: { service: "lightvela-auth", level: "info", message } })
@@ -1127,65 +1593,75 @@ export async function LightVelaAuthPlugin({ client, magpie } = {}, options = {})
       single: false,
       icon: ICON,
       methods: [
+        // 一张口：粘贴会话 token，自动识别国内/国际。任意环境（含容器）可用。
         {
           type: "oauth",
-          label: "LightVela 国内版登录（手机验证码）",
-          authorize: () => signInServer(EDITIONS.cn, log),
+          label: t("login.paste.label"),
+          prompts: [{ type: "text", key: "token", message: t("login.paste.prompt") }],
+          authorize: (inputs) =>
+            promptFlow(t("login.paste.checking"), async () => {
+              const clean = cleanToken(inputs?.token)
+              if (!clean) throw new Error(t("login.paste.empty"))
+              const ed = await detectEdition(clean)
+              if (!ed) throw new Error(t("login.paste.invalid"))
+              return authResult(ed, await resolveToken(ed, clean, log))
+            }),
         },
+        // 桌面：一键拉起浏览器登录，先选版本。
         {
           type: "oauth",
-          label: "LightVela 国内版：粘贴已有会话 token",
+          label: t("login.browser.label"),
+          prompts: [
+            {
+              type: "select",
+              key: "edition",
+              message: t("login.browser.edition"),
+              options: [
+                { value: "intl", label: t("login.browser.intl") },
+                { value: "cn", label: t("login.browser.cn") },
+              ],
+            },
+          ],
+          authorize: (inputs) => browserSignIn(EDITIONS[inputs?.edition] ?? EDITIONS.intl, log),
+        },
+        // 国内版：服务端短信验证码，容器 / 服务器可用。
+        {
+          type: "oauth",
+          label: t("login.sms.label"),
           prompts: [
             {
               type: "text",
-              key: "token",
-              message: "lc_session 的值（浏览器开发者工具 → Application → Cookies → api.lightvela.com）",
+              key: "phone",
+              message: t("login.sms.phone"),
+              validate: (v) => (/^1[3-9]\d{9}$/.test(trim(v)) ? undefined : t("login.sms.phoneInvalid")),
             },
           ],
-          authorize: (inputs) =>
-            promptFlow("正在用这把会话 token 读 LightVela 国内版实例里的 key…", () =>
-              fromToken(EDITIONS.cn, inputs?.token, log),
-            ),
-        },
-        {
-          type: "oauth",
-          label: "LightVela 国际版登录（说明页粘贴 token）",
-          authorize: () => signInServer(EDITIONS.intl, log),
-        },
-        {
-          type: "oauth",
-          label: "LightVela 国际版：直接粘贴会话 token",
-          prompts: [
-            {
-              type: "text",
-              key: "token",
-              message: "lc_session 的值（浏览器开发者工具 → Application → Cookies → api.lightvela.ai）",
-            },
-          ],
-          authorize: (inputs) =>
-            promptFlow("正在用这把会话 token 读 LightVela 国际版实例里的 key…", () =>
-              fromToken(EDITIONS.intl, inputs?.token, log),
-            ),
-        },
-        {
-          type: "oauth",
-          label: "LightVela 国际版：粘贴 token + API key（实例读取不可用时）",
-          prompts: [
-            {
-              type: "text",
-              key: "token",
-              message: "lc_session 的值（浏览器开发者工具 → Application → Cookies → api.lightvela.ai）",
-            },
-            {
-              type: "text",
-              key: "key",
-              message: "API key（实例 .hermes/.env 里的 CUSTOM_API_KEY，sk- 开头）",
-            },
-          ],
-          authorize: (inputs) =>
-            promptFlow("正在校验会话 token 与 API key…", async () =>
-              authResult(EDITIONS.intl, await resolveTokenWithKey(EDITIONS.intl, inputs?.token, inputs?.key, log)),
-            ),
+          authorize: async (inputs) => {
+            const phone = trim(inputs?.phone)
+            if (!/^1[3-9]\d{9}$/.test(phone)) return { type: "failed", error: t("login.sms.badPhone") }
+            try {
+              await call(EDITIONS.cn, "/auth/sms/send", { method: "POST", body: { phone } })
+            } catch (e) {
+              return { type: "failed", error: t("login.sms.sendFail", { e: e.message }) }
+            }
+            return {
+              url: "",
+              instructions: t("login.sms.sent", { phone: phone.slice(0, 3) + "****" + phone.slice(-4) }),
+              method: "code",
+              async callback(code) {
+                const c = trim(code)
+                if (!/^\d{4,8}$/.test(c)) return { type: "failed", error: t("login.sms.needCode") }
+                try {
+                  const payload = await call(EDITIONS.cn, "/auth/sms/verify", { method: "POST", body: { phone, code: c } })
+                  const token = tokenOf(payload)
+                  if (!token) throw new Error(t("login.noToken"))
+                  return authResult(EDITIONS.cn, await resolveToken(EDITIONS.cn, token, log))
+                } catch (e) {
+                  return { type: "failed", error: e.message }
+                }
+              },
+            }
+          },
         },
       ],
       // magpie 的每日打卡：当天没活跃就打一次点，顺手把到期的续期奖励领了。
@@ -1193,7 +1669,7 @@ export async function LightVelaAuthPlugin({ client, magpie } = {}, options = {})
         const auth = await getAuth()
         const meta = metaOf(auth)
         if (!meta.token) {
-          return { outcome: "ineligible", message: "会话已过期，重新登录一次才能打卡" }
+          return { outcome: "ineligible", message: t("checkin.expired") }
         }
         const ed = edOf(meta)
         try {
@@ -1221,12 +1697,15 @@ export async function LightVelaAuthPlugin({ client, magpie } = {}, options = {})
           }
           const after = await readActivity(ed, meta.token).catch(() => before)
           const bits = []
-          if (renewal?.claimed) bits.push("已领取续期奖励")
-          if (pinged) bits.push("已发打卡消息")
-          bits.push(after.todayActive ? "今日活跃 ✓" : "今日活跃（待平台确认）")
-          if (after.requiredDays > 0) bits.push(`进度 ${after.activeDays}/${after.requiredDays}`)
-          if (renewal && !renewal.claimed && renewal.reason) bits.push(`续期：${renewal.reason}`)
-          return { outcome: "claimed", message: bits.join(" · ") }
+          if (renewal?.claimed) bits.push(t("checkin.claimed"))
+          if (pinged) bits.push(t("checkin.pinged"))
+          bits.push(after.todayActive ? t("checkin.active") : t("checkin.pending"))
+          if (after.requiredDays > 0) bits.push(t("checkin.progress", { a: after.activeDays, b: after.requiredDays }))
+          if (renewal && !renewal.claimed && renewal.reason) bits.push(t("checkin.renewal", { r: renewal.reason }))
+          // 按社区契约：只在实际领到奖励时算 claimed；已完成/已活跃算 done；
+          // 仍不活跃算 inactive。
+          const outcome = renewal?.claimed ? "claimed" : after.todayActive ? "done" : "inactive"
+          return { outcome, message: bits.join(" · "), until: nextShanghaiMidnight() }
         } catch (e) {
           return { outcome: "failed", message: e?.message ?? String(e) }
         }
@@ -1259,7 +1738,7 @@ export async function LightVelaAuthPlugin({ client, magpie } = {}, options = {})
           if (e?.status === 401) {
             // 会话 token 过期了，但 key 还能用：只影响这张卡片和模型刷新，
             // 推理不受影响，所以不把账号标成掉线。
-            return { plan: "LightVela", error: "会话已过期（key 仍可用），重新登录可恢复积分显示", signIn: "kept" }
+            return { plan: "LightVela", error: t("usage.expired"), signIn: "kept" }
           }
           return { plan: "LightVela", error: e.message, signIn: "kept" }
         }
@@ -1280,6 +1759,11 @@ export const _internal = {
   parseEnvText,
   bsonEncode,
   bsonDecode,
+  findBrowser,
+  freePort,
+  browserProfileRoot,
+  harvestBrowserToken,
+  browserSignIn,
   resolveToken,
   resolveTokenWithKey,
   authResult,
@@ -1287,12 +1771,14 @@ export const _internal = {
   listModels,
   readUsage,
   readActivity,
+  readReferral,
   claimRenewal,
   pageCn,
   pageIntl,
   metaOf,
   modelEntry,
   nameOf,
+  cleanToken,
   READ_ENV,
   PROVIDER,
   ICON,

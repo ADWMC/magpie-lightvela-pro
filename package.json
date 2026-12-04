@@ -1,6 +1,6 @@
 {
-  "name": "magpie-lightvela-plus",
-  "version": "0.2.3",
+  "name": "magpie-lightvela-pro",
+  "version": "0.3.0",
   "description": "Sign in to a LightVela account (China edition lightvela.com or international edition lightvela.ai) and use its models from OpenCode or magpie, with plan credits display and daily check-in",
   "type": "module",
   "main": "./opencode.mjs",
@@ -18,10 +18,11 @@
     "magpie-plugin",
     "opencode",
     "opencode-plugin",
-    "lightvela"
+    "lightvela",
+    "lightvela-pro"
   ],
   "magpie": {
-    "name": "LightVela（国内+国际）",
+    "name": "LightVela Pro（国内+国际）",
     "summary": {
       "en": "LightVela for both editions: China (lightvela.com, SMS sign-in) and international (lightvela.ai, paste session token). Plan, credits, expiry and daily check-in included.",
       "zh": "LightVela 双版本：国内版（lightvela.com，手机验证码登录）与国际版（lightvela.ai，粘贴会话 token）；显示套餐、积分与到期日，支持每日自动打卡。"
@@ -31,6 +32,6 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/alanbulan/magpie-lightvela-plus.git"
+    "url": "git+https://github.com/ADWMC/magpie-lightvela-pro.git"
   }
 }
