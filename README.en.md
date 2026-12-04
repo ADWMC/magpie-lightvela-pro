@@ -37,7 +37,7 @@ It merges the community plugin [ikashana/magpie-lightvela](https://github.com/ik
 - **Both editions in one**: China (`lightvela.com`) and International (`lightvela.ai`) share one codebase; you pick the edition when signing in.
 - **One-click browser sign-in**: launches an isolated Chrome/Edge/Chromium on this machine, opens the login page; you sign in normally (Google / GitHub / SMS), and the plugin harvests the session token directly over CDP — no copying cookies by hand.
 - **Container / server friendly**: the China edition supports **server-side SMS code sign-in** (no browser, no local page, works in containers); the International edition has only Google/GitHub, so in a container you paste the session token.
-- **Three sign-in methods (trimmed)**: paste session token (auto-detects CN/Intl, any environment) · one-click browser sign-in (desktop) · China server-side SMS code (containers).
+- **Three sign-in methods**: paste session token (auto-detects CN/Intl, any environment) · one-click browser sign-in (desktop) · China server-side SMS code (containers).
 - **Bilingual (i18n)**: sign-in methods, prompts/errors, balance and check-in text support Chinese/English (chosen via `LIGHTVELA_LANG` / `MAGPIE_LOCALE` / `LANG` or the plugin `options.lang`; Chinese by default).
 - **Auto-reads and verifies the key**: after sign-in it reads `CUSTOM_API_KEY` from your instance and hits the model list once to verify — fails loudly instead of leaving a hidden problem.
 - **Usage card**: plan name, credit balance / total and expiry right on the provider card.
@@ -83,7 +83,7 @@ In MagPie's provider list, find **LightVela (CN+Intl)** (provider id `lightvela-
 
 ## Sign-in
 
-### Three methods (trimmed)
+### Three sign-in methods
 
 | Method | Description |
 |---|---|
@@ -91,7 +91,6 @@ In MagPie's provider list, find **LightVela (CN+Intl)** (provider id `lightvela-
 | Browser sign-in (desktop) | Pick the edition, then an isolated Chrome/Edge/Chromium opens; it reads the key after login — no cookie copying |
 | SMS code (China edition) | **Server-side** sends the code; enter it in MagPie — no browser, works in containers |
 
-> The older methods (China web-code page, Intl instruction page, token + API key fallback) were merged away.
 
 ### Container / server
 
@@ -116,21 +115,20 @@ copy(localStorage.getItem('lightclaw-auth-token-v1'))
 ## How it works
 
 ```
-Session credential (SMS code / lc_session)
+Session credential (SMS code / session token)
         │  confirm account identity and edition
         ▼
-Read via the console's "Cloud Storage" same file channel (tat/session + WebSocket)
-the CUSTOM_API_KEY in ~/.hermes/.env (file channel retries 3×; debug/exec is a legacy fallback)
+Read the CUSTOM_API_KEY from the account instance's ~/.hermes/.env
         │  verify with /v1/models using that key
         ▼
 Hand it to MagPie as a standard provider (endpoint + key); calls behave like any provider
 ```
 
-The plugin talks only to LightVela's official domains (`lightvela.com` / `lightvela.ai` and their token gateways); the file channel's WebSocket URL is issued by the platform (a Tencent Cloud TAT relay, the same one the official console uses). The key is stored only in your local MagPie config directory, never through a third-party server, never logged.
+The plugin talks only to LightVela's official domains (`lightvela.com` / `lightvela.ai` and their token gateways). The key is stored only in your local MagPie config directory, never through a third-party server, never logged.
 
 ## Known limitations
 
-- **Instance read channel**: reading the key uses the console's "Cloud Storage" file channel (`tat/session` + WebSocket) with 3 retries; `debug/exec` is basically retired and only a last resort. On the rare occasion both are down, "read key" fails — retry later or change network.
+- **Instance read channel**: reading the key relies on the instance read channel the platform provides; on the rare occasion it fails, retry later or change network.
 - **Web sign-out revokes everywhere**: signing out on the LightVela website invalidates that account's session token everywhere (including the copy pasted here), pausing usage and check-in; model calls are unaffected. Keep the web session, or paste a fresh token.
 - **Shared platform rate limit**: the `auto` model shares the platform limit with the instance's built-in online assistant (~60 RPM); heavy use occasionally returns 429 — a platform quota, not a plugin fault.
 
@@ -146,7 +144,7 @@ The plugin talks only to LightVela's official domains (`lightvela.com` / `lightv
 Yes. Each account is a separate sign-in record; the edition is stored with the account, independent of others.
 
 **Q: I get "unauthorized" when signing in — what now?**
-Check the edition (`.com` → China, `.ai` → International), and make sure the token is complete and not expired (sign in on the web again for a fresh value). If the International edition still fails, it's usually a channel issue — use the fallback.
+Check the edition (`.com` → China, `.ai` → International), and make sure the token is complete and not expired (sign in on the web again for a fresh value). If it still fails, retry later or change network.
 
 **Q: The usage card says the session expired but models still work — is it broken?**
 No. Key and session are two credentials: the session only drives the usage card and check-in; the key drives model calls. Sign in again to restore the card.
