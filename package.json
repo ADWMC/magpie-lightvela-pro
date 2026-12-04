@@ -11,7 +11,8 @@
     "index.mjs",
     "opencode.mjs",
     "opencode2.mjs",
-    "README.md"
+    "README.md",
+    "README.en.md"
   ],
   "keywords": [
     "magpie",

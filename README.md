@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.2.3-blue" alt="version">
+  <img src="https://img.shields.io/badge/version-0.3.0-blue" alt="version">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="license">
   <img src="https://img.shields.io/badge/magpie-plugin-orange" alt="magpie plugin">
   <a href="https://github.com/ADWMC/magpie-lightvela-pro/stargazers"><img src="https://img.shields.io/github/stars/ADWMC/magpie-lightvela-pro" alt="stars"></a>
@@ -21,7 +21,7 @@
   <a href="#快速开始">快速开始</a> ·
   <a href="#登录方式">登录方式</a> ·
   <a href="#常见问题">常见问题</a> ·
-  <a href="#english">English</a>
+  <a href="./README.en.md">English</a>
 </p>
 
 ---
@@ -124,7 +124,7 @@ copy(localStorage.getItem('lightclaw-auth-token-v1'))
         │  确认账号身份与所属版本
         ▼
 经控制台「云存储」同款文件通道（tat/session + WebSocket）读出
-~/.hermes/.env 中的 CUSTOM_API_KEY（debug/exec 仅作回退）
+~/.hermes/.env 中的 CUSTOM_API_KEY（文件通道 3 次重试；debug/exec 仅作旧回退）
         │  用该 key 请求 /v1/models 验证可用
         ▼
 以标准供应商形式交给 MagPie（端点 + key），后续调用与普通供应商无异
@@ -134,7 +134,7 @@ copy(localStorage.getItem('lightclaw-auth-token-v1'))
 
 ## 已知限制
 
-- **平台通道故障（平台问题）**：自动读 key 首选控制台「云存储」的文件通道，与 `debug/exec` 是两套独立中继——后者出现过整段不可用（返回 502），期间本插件不受影响；只有两条通道同时不可用时，「自动读 key」类登录才会失败，那时可改用「token + API key」兜底方式登录。
+- **实例读取通道**：自动读 key 走控制台「云存储」同款文件通道（`tat/session` + WebSocket），并带 3 次重试；`debug/exec` 已基本停用，只作最后回退。极少数两条通道同时不可用时，「读 key」会失败，稍后重试或换网络即可。
 - **网页退出登录会连带失效**：在 LightVela 网页端退出登录，会使该账号的会话 token 在所有地方一并失效（包括已粘贴到本插件的副本），用量与打卡随之暂停，模型调用不受影响；保持网页登录状态或重新粘贴一次 token 即可。
 - **平台共享限流**：`auto` 模型与实例自带的在线助手共用平台限流（约 60 RPM），高频调用偶尔返回 429，属平台配额，并非插件故障。
 
@@ -171,7 +171,8 @@ magpie-lightvela-pro/
 ├── package.json     # 包信息与 MagPie 插件声明（名称 / 简介 / 图标）
 ├── icon.png         # 插件图标
 ├── LICENSE          # MIT 许可证
-└── README.md        # 本文档
+├── README.md        # 中文文档
+└── README.en.md     # 英文文档（English）
 ```
 
 ## 卸载
@@ -188,18 +189,4 @@ magpie-lightvela-pro/
 
 ---
 
-# English
-
-**magpie-lightvela-pro** is a third-party plugin for [MagPie](https://github.com/yetone/magpie) / OpenCode that signs in to a **LightVela** account — China edition (`lightvela.com`, phone + SMS code) or international edition (`lightvela.ai`, Google sign-in + pasted `lc_session` token) — and exposes its OpenAI-compatible endpoint as a regular provider.
-
-After sign-in, the plugin reads the account's `CUSTOM_API_KEY` from its instance (`~/.hermes/.env`) with a read-only command, verifies it against `/v1/models`, and hands it to MagPie. Plan name, credits and expiry show on the usage card, and a daily check-in keeps the account active and auto-claims the activity renewal reward when eligible. Multiple accounts across both editions can be signed in at the same time.
-
-Install from MagPie → Plugins → Discover → Community (GitHub), or by spec:
-
-```
-github:ADWMC/magpie-lightvela-pro
-```
-
-Notes: signing out on the LightVela website revokes the session token everywhere (usage card and check-in pause; model calls are unaffected). The plugin reads the API key primarily through the console's Cloud Storage file channel (tat/session + WebSocket), with debug/exec as fallback, so an exec outage (HTTP 502) no longer blocks sign-in; only if both channels are down should you use the fallback sign-in (token + API key). Merged from the community plugin [ikashana/magpie-lightvela](https://github.com/ikashana/magpie-lightvela) (MIT) with an international-edition adaptation. Not affiliated with LightVela.
-
-License: [MIT](./LICENSE).
+> English documentation: [README.en.md](./README.en.md)
