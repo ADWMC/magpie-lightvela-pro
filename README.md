@@ -106,10 +106,6 @@ github:ADWMC/magpie-lightvela-pro
 copy(localStorage.getItem('lightclaw-auth-token-v1'))
 ```
 
-> **为什么国际版不能纯 OAuth 全自动登录容器？** LightVela 的登录是浏览器内的 Google / GitHub + 会话 Cookie；它对外只提供一个 **OIDC 提供方**（`/oauth2/authorize`、`/oauth2/token`、PKCE S256），但该提供方要求 (1) 已存在登录会话、(2) 预注册且被允许的 `client_id`；且**没有动态注册、没有 device-code**，社交登录回调也只能回到 `lightvela.ai`/`.com` 自身域（不接受 loopback）。所以除非 LightVela 给一个已登记的 `client_id`（届时可做 loopback + `ssh -L` 的授权码流程），否则 headless 容器里没有任何自助 OAuth 路径。
-
-> **安全提示**：会话 token 是完整的登录凭证，等同于账号密码。不要把它发给任何人、不要截图外传；它只应粘贴到本插件的登录框中。
-
 ## 登录之后
 
 - **模型**：以账号 `/v1/models` 的实时返回为准（如 `auto`、`deepseek-v4-pro-202606`）；平台内部的 `ep-*` 端点与模拟模型会被过滤。

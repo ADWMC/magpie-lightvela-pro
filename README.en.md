@@ -106,10 +106,6 @@ Easiest way to get the international token — on **your own computer**, sign in
 copy(localStorage.getItem('lightclaw-auth-token-v1'))
 ```
 
-> **Why can't the International edition do pure-OAuth auto sign-in in a container?** LightVela's login is Google/GitHub inside a browser plus a session cookie. It exposes an **OIDC provider** (`/oauth2/authorize`, `/oauth2/token`, PKCE S256) only, which requires (1) an existing signed-in session and (2) a pre-registered, allowed `client_id`; there is **no dynamic registration and no device-code**, and the social callback only returns to `lightvela.ai`/`.com` (no loopback). So unless LightVela issues a registered `client_id` (which would allow a loopback + `ssh -L` authorization-code flow), there is no self-service OAuth path in a headless container.
-
-> **Security**: the session token is a full login credential, equivalent to your password. Don't send it to anyone or screenshot it; only paste it into this plugin's sign-in field.
-
 ## After sign-in
 
 - **Models**: follow the account's live `/v1/models` (e.g. `auto`, `deepseek-v4-pro-202606`); internal `ep-*` endpoints and mock models are filtered out.
